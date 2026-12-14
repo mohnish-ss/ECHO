@@ -5,53 +5,44 @@ struct TimelineView: View {
     @Bindable var activityManager: ActivityManager
     @State private var selectedDate = Date()
     @State private var showDatePicker = false
-    @State private var filter: String = "All"
-    
+
     @Environment(\.modelContext) private var modelContext
+    /// The selected day's events, oldest first
     @State private var events: [Event] = []
-    
-    var dateFormatter: DateFormatter {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "MMMM d, yyyy"
-        return formatter
-    }
-    
-    var isToday: Bool {
+
+    private var isToday: Bool {
         Calendar.current.isDateInToday(selectedDate)
     }
-    
-    // Convert Events to TimelineEvents for display
-    var timelineEvents: [TimelineEvent] {
-        events.map { event in
-            TimelineEvent(
-                time: event.timestamp.formatted(date: .omitted, time: .shortened),
-                duration: "Active",
-                appName: event.source,
-                title: event.type.replacingOccurrences(of: "_", with: " ").capitalized,
-                desc: event.text,
-                type: mapEventType(event.type),
-                originalEvent: event
-            )
+
+    /// Work sessions for the day, newest first
+    private var sessions: [SessionGrouper.Session] {
+        let entries = events.enumerated().map { index, event in
+            SessionGrouper.Entry(index: index, timestamp: event.timestamp, app: event.source,
+                                 project: event.projectName, summary: event.text)
         }
+        return SessionGrouper.group(entries, minimumDuration: activityManager.captureInterval).reversed()
     }
-    
-    func fetchEvents() {
+
+    private func fetchEvents() {
         let calendar = Calendar.current
         let startOfDay = calendar.startOfDay(for: selectedDate)
-        let endOfDay = calendar.date(byAdding: .day, value: 1, to: startOfDay)!
-        
-        let predicate = #Predicate<Event> { event in
-            event.timestamp >= startOfDay && event.timestamp < endOfDay
-        }
-        let descriptor = FetchDescriptor<Event>(predicate: predicate, sortBy: [SortDescriptor(\.timestamp, order: .reverse)])
-        
+        guard let endOfDay = calendar.date(byAdding: .day, value: 1, to: startOfDay) else { return }
+
+        let descriptor = FetchDescriptor<Event>(
+            predicate: #Predicate { $0.timestamp >= startOfDay && $0.timestamp < endOfDay },
+            sortBy: [SortDescriptor(\.timestamp)]
+        )
         do {
             events = try modelContext.fetch(descriptor)
         } catch {
             print("Failed to fetch events: \(error)")
         }
     }
-    
+
+    private func moveDay(by days: Int) {
+        selectedDate = Calendar.current.date(byAdding: .day, value: days, to: selectedDate) ?? selectedDate
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 30) {
             // Header
@@ -59,75 +50,17 @@ struct TimelineView: View {
                 Text("Timeline")
                     .font(.largeTitle)
                     .fontWeight(.bold)
-                Text("Chronological view of your daily activities")
+                Text("Your day as work sessions")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Color.mutedGray)
             }
-            
-            // Toolbar
-            HStack {
-                HStack(spacing: 12) {
-                    // Date Picker Button
-                    Button(action: {
-                        showDatePicker.toggle()
-                    }) {
-                        Label(dateFormatter.string(from: selectedDate), systemImage: "calendar")
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background {
-                                RoundedRectangle(cornerRadius: 8)
-                                    .fill(Color.cardBackground)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 8)
-                                            .stroke(Color.subtleBorder, lineWidth: 1)
-                                    )
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .popover(isPresented: $showDatePicker) {
-                        DatePicker(
-                            "Select Date",
-                            selection: $selectedDate,
-                            displayedComponents: [.date]
-                        )
-                        .datePickerStyle(.graphical)
-                        .padding()
-                    }
-                    
-                    HStack(spacing: 4) {
-                        // Previous Day
-                        Button(action: {
-                            selectedDate = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) ?? selectedDate
-                        }) {
-                            Image(systemName: "chevron.left")
-                        }
-                        .buttonStyle(.plain)
-                        
-                        // Today Button
-                        Button(action: {
-                            selectedDate = Date()
-                        }) {
-                            Text(isToday ? "Today" : "Today")
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(isToday ? .blue : .primary)
-                        
-                        // Next Day
-                        Button(action: {
-                            selectedDate = Calendar.current.date(byAdding: .day, value: 1, to: selectedDate) ?? selectedDate
-                        }) {
-                            Image(systemName: "chevron.right")
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                
-                Spacer()
-                
-                Button(action: {}) {
-                    Label("Filter", systemImage: "line.3.horizontal.decrease")
+
+            // Date navigation
+            HStack(spacing: 8) {
+                Button {
+                    showDatePicker.toggle()
+                } label: {
+                    Label(selectedDate.formatted(date: .long, time: .omitted), systemImage: "calendar")
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background {
@@ -140,239 +73,216 @@ struct TimelineView: View {
                         }
                 }
                 .buttonStyle(.plain)
+                .popover(isPresented: $showDatePicker) {
+                    DatePicker("Select Date", selection: $selectedDate, in: ...Date(), displayedComponents: [.date])
+                        .datePickerStyle(.graphical)
+                        .padding()
+                }
+
+                DayArrowButton(systemImage: "chevron.left", help: "Previous day (⌘[)") { moveDay(by: -1) }
+                    .keyboardShortcut("[", modifiers: .command)
+
+                DayArrowButton(systemImage: "chevron.right", help: "Next day (⌘])") { moveDay(by: 1) }
+                    .keyboardShortcut("]", modifiers: .command)
+                    .disabled(isToday)
+
+                if !isToday {
+                    Button("Today") { selectedDate = Date() }
+                        .buttonStyle(.plain)
+                        .font(.subheadline)
+                        .fontWeight(.medium)
+                        .foregroundStyle(.blue)
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 28)
+                        .contentShape(Rectangle())
+                }
+
+                Spacer()
+
+                if !events.isEmpty {
+                    Text("\(DisplayFormat.count(sessions.count, "session")) · \(DisplayFormat.count(events.count, "event"))")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.mutedGray)
+                }
             }
-            
-            // List
+
+            // Sessions
             ScrollView {
-                if timelineEvents.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "calendar.badge.clock")
-                            .font(.system(size: 48))
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 60)
-                        Text("No events for this day")
-                            .font(.title3)
-                            .fontWeight(.medium)
-                        Text(isToday ? "Enable tracking in Settings to start recording activity" : "No activity recorded for this date")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
+                if events.isEmpty {
+                    if isToday {
+                        NoActivityTodayView(activityManager: activityManager)
+                    } else {
+                        EmptyStateView(
+                            icon: "calendar.badge.clock",
+                            title: "No activity this day",
+                            message: "Nothing was recorded on \(selectedDate.formatted(date: .long, time: .omitted))."
+                        )
                     }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
                 } else {
-                    LazyVStack(spacing: 16) {
-                        ForEach(timelineEvents) { activity in
-                            TimelineRowItem(activity: activity)
+                    LazyVStack(spacing: 12) {
+                        ForEach(sessions) { session in
+                            SessionRow(session: session, events: events)
                         }
                     }
-                    .padding(.top)
+                    .padding(.top, 4)
                 }
             }
         }
         .padding(30)
         .background(Color.contentBackground)
-        .onAppear {
-            fetchEvents()
-        }
-        .onChange(of: selectedDate) {
-            fetchEvents()
-        }
+        .onAppear { fetchEvents() }
+        .onChange(of: selectedDate) { fetchEvents() }
         .onChange(of: activityManager.events) {
-            if isToday {
-                fetchEvents()
-            }
-        }
-    }
-    
-    // Map event type strings to TimelineEvent.ActivityType
-    private func mapEventType(_ type: String) -> TimelineEvent.ActivityType {
-        switch type.lowercased() {
-        case "coding", "ocr_detection":
-            return .code
-        case "browsing":
-            return .research
-        case "communication":
-            return .meeting
-        case "design":
-            return .design
-        case "writing":
-            return .design
-        case "entertainment":
-            return .entertainment
-        default:
-            return .code
+            if isToday { fetchEvents() }
         }
     }
 }
 
-struct LegendItem: View {
-    let color: Color
-    let label: String
-    
+/// A previous/next day arrow with a hit area big enough to click comfortably.
+private struct DayArrowButton: View {
+    let systemImage: String
+    let help: String
+    let action: () -> Void
+
     var body: some View {
-        HStack(spacing: 6) {
-            Circle().fill(color).frame(width: 8, height: 8)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.body.weight(.semibold))
+                .frame(width: 30, height: 30)
+                .background(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Color.cardBackground)
+                        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.subtleBorder, lineWidth: 1))
+                )
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }
 
-struct TimelineRowItem: View {
-    let activity: TimelineEvent
-    
+/// One work session: time range, app, project and what was done, expandable to its events.
+struct SessionRow: View {
+    let session: SessionGrouper.Session
+    let events: [Event]
+    @State private var isExpanded = false
+
+    private var color: Color { Self.color(forEventType: ActivityManager.determineEventType(for: session.app)) }
+
+    private var timeRange: String {
+        let start = session.start.formatted(date: .omitted, time: .shortened)
+        guard session.end.timeIntervalSince(session.start) >= 60 else { return start }
+        return "\(session.start.formatted(.dateTime.hour().minute()))–\(session.end.formatted(date: .omitted, time: .shortened))"
+    }
+
     var body: some View {
-        HStack(alignment: .top, spacing: 20) {
-            // Time
-            Text(activity.time)
-                .font(.system(size: 13, weight: .medium))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-                .frame(width: 60, alignment: .trailing)
-                .padding(.top, 14)
-            
-            // Card
-            HStack(spacing: 0) {
-                // Colored left bar
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(activity.color)
-                    .frame(width: 4)
-                
-                VStack(alignment: .leading, spacing: 10) {
-                    // Header
-                    HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            // App name as primary title
-                            Text(activity.appName)
-                                .font(.system(size: 15, weight: .semibold))
-                            
-                            // Event type as colored badge
-                            Text(activity.title)
+        HStack(spacing: 0) {
+            RoundedRectangle(cornerRadius: 2)
+                .fill(color)
+                .frame(width: 4)
+
+            VStack(alignment: .leading, spacing: 10) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
+                } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(session.app)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        if let project = session.project, !project.isEmpty {
+                            Label(project, systemImage: "folder.fill")
                                 .font(.caption)
                                 .fontWeight(.medium)
+                                .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(activity.color.opacity(0.12))
-                                .foregroundStyle(activity.color)
-                                .clipShape(Capsule())
-                            
-                            if let project = cleanProjectName {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "folder.fill")
-                                        .font(.caption2)
-                                    Text(project)
-                                        .font(.caption)
-                                        .fontWeight(.medium)
-                                        .lineLimit(1)
-                                }
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 3)
-                                .background(Color.blue.opacity(0.1))
+                                .background(Color.blue.opacity(0.12))
                                 .foregroundStyle(.blue)
                                 .clipShape(Capsule())
+                        }
+                        Spacer()
+                        Text("\(timeRange) · \(DisplayFormat.duration(session.duration))")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(Color.mutedGray)
+                        if session.entries.count > 1 {
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.mutedGray)
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(session.entries.count < 2)
+                .accessibilityHint(session.entries.count > 1 ? (isExpanded ? "Hide events" : "Show events") : "")
+
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(session.entries, id: \.index) { entry in
+                            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                                Text(entry.timestamp.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption)
+                                    .monospacedDigit()
+                                    .foregroundStyle(Color.mutedGray)
+                                    .frame(width: 70, alignment: .leading)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.summary)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.white.opacity(0.9))
+                                    if let window = events[safe: entry.index]?.windowName, !window.isEmpty, window != entry.summary {
+                                        Text(window)
+                                            .font(.caption)
+                                            .foregroundStyle(Color.mutedGray)
+                                            .lineLimit(1)
+                                    }
+                                }
                             }
                         }
-                        
-                        Spacer()
-                        
-                        HStack(spacing: 4) {
-                            Image(systemName: "clock.fill")
-                                .font(.caption2)
-                            Text(activity.duration)
-                                .font(.caption)
-                        }
-                        .foregroundStyle(.secondary)
                     }
-                    
-                    // Description
-                    if !activity.desc.isEmpty {
-                        Text(activity.desc)
+                    .padding(.top, 2)
+                } else {
+                    ForEach(session.summaries.prefix(3), id: \.self) { summary in
+                        Text(summary)
                             .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Color.mutedGray)
                             .lineLimit(2)
                     }
+                    if session.summaries.count > 3 {
+                        Text("+\(session.summaries.count - 3) more")
+                            .font(.caption)
+                            .foregroundStyle(Color.mutedGray)
+                    }
                 }
-                .padding(16)
             }
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.cardBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .stroke(Color.subtleBorder, lineWidth: 1)
-                    )
-            )
+            .padding(16)
         }
+        .background(
+            RoundedRectangle(cornerRadius: 12)
+                .fill(Color.cardBackground)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12)
+                        .stroke(Color.subtleBorder, lineWidth: 1)
+                )
+        )
     }
-    
-    // Helper to sanitize project name from bad LLM data
-    private var cleanProjectName: String? {
-        // Correct logic: For Browsing/Research, the "Project" is essentially the App (e.g. Chrome)
-        // The user specifically requested this.
-        if activity.type == .research || activity.type == .code {
-            // For code, we might want the project, but if the LLM hallucinated the project name
-            // as the app name (which happens), or providing nonsense, we might want to be careful.
-            // But for Browsing specifically:
-            if activity.type == .research {
-                return activity.originalEvent?.source
-            }
+
+    static func color(forEventType type: String) -> Color {
+        switch type {
+        case "coding": return .blue
+        case "browsing": return .green
+        case "communication": return .red
+        case "design", "writing": return .purple
+        case "entertainment": return .orange
+        default: return .gray
         }
-        
-        guard let raw = activity.originalEvent?.projectName, !raw.isEmpty else { return nil }
-        
-        // If it's short and clean, return it
-        if raw.count < 50 && !raw.contains("\n") {
-            return raw
-        }
-        
-        // Try to extract "Project: NAME" pattern from raw LLM output
-        if let range = raw.range(of: "Project: ") {
-            let after = raw[range.upperBound...]
-            let name = after.components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            // Clean up common markdown artifacts
-            let cleanName = name.replacingOccurrences(of: "*", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !cleanName.isEmpty && cleanName.count < 50 {
-                return cleanName
-            }
-        }
-        
-        // Try to extract JSON "name": "VALUE" pattern
-        if let range = raw.range(of: "\"name\": \"") {
-            let after = raw[range.upperBound...]
-            if let endRange = after.range(of: "\"") {
-                let name = String(after[..<endRange.lowerBound])
-                if !name.isEmpty && name.count < 50 {
-                    return name
-                }
-            }
-        }
-        
-        return nil
     }
 }
 
-
-struct TimelineEvent: Identifiable {
-    let id = UUID()
-    let time: String
-    let duration: String
-    let appName: String
-    let title: String
-    let desc: String
-    let type: ActivityType
-    let originalEvent: Event?
-    
-    enum ActivityType {
-        case code, research, meeting, design, entertainment
-    }
-    
-    var color: Color {
-        switch type {
-        case .code: return .blue
-        case .research: return .green
-        case .meeting: return .red
-        case .design: return .purple
-        case .entertainment: return .orange
-        }
+extension Array {
+    subscript(safe index: Int) -> Element? {
+        indices.contains(index) ? self[index] : nil
     }
 }

@@ -9,12 +9,13 @@ struct DashboardView: View {
                 // Header
                 VStack(alignment: .leading, spacing: 10) {
                     Text("Today's Summary")
-                        .font(.system(size: 28, weight: .bold))
+                        .font(.largeTitle)
+                        .fontWeight(.bold)
                         .foregroundStyle(.white)
                     
                     Group {
                         if activityManager.stats.events > 0 {
-                            Text("You've been active for **\(String(format: "%.1f", activityManager.stats.hours)) hours** across \(activityManager.stats.apps) apps and \(activityManager.stats.projects) projects, with \(activityManager.stats.events) events recorded.")
+                            Text("You've been active for **\(ActivityStats.formatHours(activityManager.stats.hours))** across \(DisplayFormat.count(activityManager.stats.apps, "app")) and \(DisplayFormat.count(activityManager.stats.projects, "project")), with \(DisplayFormat.count(activityManager.stats.events, "event")) recorded.")
                         } else {
                             Text("No activity recorded yet for today.")
                         }
@@ -26,10 +27,12 @@ struct DashboardView: View {
                 
                 // Stats Grid
                 HStack(spacing: 16) {
-                    StatCard(value: "\(String(format: "%.1f", activityManager.stats.hours)) Hours", label: "Active")
-                    StatCard(value: "\(activityManager.stats.projects) Projects", label: "Worked on")
-                    StatCard(value: "\(activityManager.stats.apps) Apps", label: "Used")
+                    StatCard(value: ActivityStats.formatHours(activityManager.stats.hours), label: "Active")
+                    StatCard(value: DisplayFormat.count(activityManager.stats.projects, "Project"), label: "Worked on")
+                    StatCard(value: DisplayFormat.count(activityManager.stats.apps, "App"), label: "Used")
                 }
+
+                DayBreakdownBar(events: activityManager.events)
                 
                 // Activity Timeline
                 VStack(alignment: .leading, spacing: 24) {
@@ -39,22 +42,7 @@ struct DashboardView: View {
                         .foregroundStyle(.white)
                     
                     if activityManager.events.isEmpty {
-                        VStack(spacing: 12) {
-                            Image(systemName: "clock.badge.questionmark")
-                                .font(.system(size: 48))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 40)
-                            Text("No activity yet")
-                                .font(.title3)
-                                .fontWeight(.medium)
-                                .foregroundStyle(.white)
-                            Text("Turn on tracking from the sidebar or Settings. Events appear here a couple of minutes after ECHO starts capturing.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
+                        NoActivityTodayView(activityManager: activityManager)
                     } else {
                         LazyVStack(alignment: .leading, spacing: 0) {
                             ForEach(activityManager.events.reversed().prefix(50)) { event in
@@ -134,6 +122,88 @@ struct TimelineRow: View {
                     .frame(width: 8, height: 8)
                     .shadow(color: .blue.opacity(0.5), radius: 4)
                     .offset(x: -3, y: 5)
+            }
+        }
+    }
+}
+
+// MARK: - Your Day Bar
+
+/// Today's active time per app as one stacked bar, top 5 apps plus "Other", with a legend.
+struct DayBreakdownBar: View {
+    let events: [Event]
+
+    private static let palette: [Color] = [.blue, .green, .orange, .purple, .pink, .teal, .yellow, .indigo]
+
+    static func color(for segment: DayBreakdown.Segment) -> Color {
+        segment.isOther
+            ? Color.gray.opacity(0.6)
+            : palette[DayBreakdown.paletteIndex(for: segment.name, paletteSize: palette.count)]
+    }
+
+    private var segments: [DayBreakdown.Segment] {
+        DayBreakdown.segments(from: ActivityStats.hoursByApp(events.map { (timestamp: $0.timestamp, app: $0.source) }))
+    }
+
+    var body: some View {
+        let segments = segments
+        let total = segments.reduce(0) { $0 + $1.hours }
+        if total > 0 {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Your Day")
+                    .font(.title3)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.white)
+
+                GeometryReader { geo in
+                    HStack(spacing: 2) {
+                        ForEach(segments, id: \.name) { segment in
+                            Rectangle()
+                                .fill(Self.color(for: segment))
+                                .frame(width: max(2, (geo.size.width - CGFloat(segments.count - 1) * 2) * segment.hours / total))
+                                .help("\(segment.name): \(ActivityStats.formatHours(segment.hours))")
+                        }
+                    }
+                }
+                .frame(height: 14)
+                .clipShape(Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(segments.map { "\($0.name) \(ActivityStats.formatHours($0.hours))" }.joined(separator: ", "))
+
+                // Legend
+                FlowLegend(items: segments.map { (Self.color(for: $0), $0.name, ActivityStats.formatHours($0.hours)) })
+            }
+            .padding(20)
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(Color.cardBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16)
+                            .stroke(Color.subtleBorder, lineWidth: 1)
+                    )
+            )
+        }
+    }
+}
+
+/// Legend entries that wrap onto as many rows as they need.
+private struct FlowLegend: View {
+    let items: [(Color, String, String)]
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), alignment: .leading)], alignment: .leading, spacing: 8) {
+            ForEach(items.indices, id: \.self) { index in
+                let (color, name, duration) = items[index]
+                HStack(spacing: 6) {
+                    Circle().fill(color).frame(width: 8, height: 8)
+                    Text(name)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .lineLimit(1)
+                    Text(duration)
+                        .foregroundStyle(Color.mutedGray)
+                        .monospacedDigit()
+                }
+                .font(.caption)
             }
         }
     }
