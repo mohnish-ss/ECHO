@@ -19,6 +19,13 @@ struct ChatMessage: Identifiable, Codable {
 
 struct AskView: View {
     @Bindable var activityManager: ActivityManager
+
+    /// Starter questions, shown as cards before the first message and as chips after it
+    private static let suggestions: [(icon: String, label: String, query: String)] = [
+        ("clock", "How many hours did I work today?", "How many hours did I work today?"),
+        ("folder", "What projects did I work on?", "What projects did I work on today?"),
+        ("chart.bar.xaxis", "Summarize my productivity", "Summarize my productivity today"),
+    ]
     @State private var llmService = NativeLLMService()
     @State private var query: String = ""
     @State private var messages: [ChatMessage] = []
@@ -89,31 +96,10 @@ struct AskView: View {
             
             // Suggested questions
             VStack(spacing: 16) {
-                SuggestedQuestionCard(
-                    icon: "clock",
-                    text: "How many hours did I work today?",
-                    iconColor: .blue
-                ) {
-                    query = "How many hours did I work today?"
-                    send()
-                }
-                
-                SuggestedQuestionCard(
-                    icon: "folder",
-                    text: "What projects did I work on?",
-                    iconColor: .blue
-                ) {
-                    query = "What projects did I work on today?"
-                    send()
-                }
-                
-                SuggestedQuestionCard(
-                    icon: "chart.bar.xaxis",
-                    text: "Summarize my productivity",
-                    iconColor: .blue
-                ) {
-                    query = "Summarize my productivity today"
-                    send()
+                ForEach(Self.suggestions, id: \.label) { suggestion in
+                    SuggestedQuestionCard(icon: suggestion.icon, text: suggestion.label, iconColor: .blue) {
+                        ask(suggestion.query)
+                    }
                 }
             }
             .frame(maxWidth: 600)
@@ -145,7 +131,8 @@ struct AskView: View {
                 }) {
                     HStack(spacing: 8) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.subheadline)
+                            .fontWeight(.semibold)
                         
                         // Sparkles in header
                         Image(systemName: "sparkles")
@@ -199,7 +186,7 @@ struct AskView: View {
                         if isLoading {
                             HStack(alignment: .bottom, spacing: 12) {
                                 Image(systemName: "sparkles")
-                                    .font(.system(size: 14))
+                                    .font(.subheadline)
                                     .foregroundStyle(.cyan)
                                     .frame(width: 28, height: 28)
                                     .background(
@@ -237,7 +224,30 @@ struct AskView: View {
             }
             
             Divider()
-            
+
+            // Suggested questions stay one click away
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Self.suggestions, id: \.label) { suggestion in
+                        Button {
+                            ask(suggestion.query)
+                        } label: {
+                            Label(suggestion.label, systemImage: suggestion.icon)
+                                .font(.caption)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(Color.cardBackground))
+                                .overlay(Capsule().stroke(Color.subtleBorder, lineWidth: 1))
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(isLoading || !llmAvailable)
+                    }
+                }
+                .padding(.horizontal)
+            }
+            .padding(.top, 10)
+
             // Input area
             inputArea
                 .padding()
@@ -303,6 +313,12 @@ struct AskView: View {
     
     // MARK: - Functions
     
+    private func ask(_ question: String) {
+        guard !isLoading else { return }
+        query = question
+        send()
+    }
+
     private func send() {
         guard queryTask == nil else { return }
         queryTask = Task {
@@ -490,7 +506,7 @@ struct MessageBubble: View {
             if !message.isUser {
                 // AI avatar
                 Image(systemName: "sparkles")
-                    .font(.system(size: 14))
+                    .font(.subheadline)
                     .foregroundStyle(.cyan)
                     .frame(width: 28, height: 28)
                     .background(
@@ -504,7 +520,7 @@ struct MessageBubble: View {
                 // Render markdown for AI responses, plain text for user
                 if message.isUser {
                     Text(message.content)
-                        .font(.system(size: 15))
+                        .font(.body)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                         .background(
@@ -513,10 +529,23 @@ struct MessageBubble: View {
                         )
                         .foregroundStyle(.white)
                         .textSelection(.enabled)
+                } else if let parsed = AskAnswerParser.parse(message.content) {
+                    StructuredAnswerView(parsed: parsed, markdown: parseMarkdown)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18)
+                                .fill(Color.cardBackground)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18)
+                                        .stroke(Color.subtleBorder, lineWidth: 1)
+                                )
+                        )
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     // AI response with markdown support
                     Text(parseMarkdown(message.content))
-                        .font(.system(size: 15))
+                        .font(.body)
                         .lineSpacing(4)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
@@ -555,7 +584,7 @@ struct MessageBubble: View {
             for run in attributedString.runs {
                 if run.inlinePresentationIntent == .stronglyEmphasized {
                     attributedString[run.range].foregroundColor = .primary
-                    attributedString[run.range].font = .system(size: 15, weight: .semibold)
+                    attributedString[run.range].font = .body.weight(.semibold)
                 }
             }
             
@@ -563,6 +592,54 @@ struct MessageBubble: View {
         } catch {
             // Fallback to plain text if markdown parsing fails
             return AttributedString(text)
+        }
+    }
+}
+
+// MARK: - Structured Answer
+
+/// An answer in the "Answer / Evidence / Limitations" format: the answer first,
+/// the evidence folded away, and limitations as a footnote.
+struct StructuredAnswerView: View {
+    let parsed: AskAnswerParser.ParsedAnswer
+    let markdown: (String) -> AttributedString
+    @State private var showEvidence = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(markdown(parsed.answer))
+                .font(.body)
+                .lineSpacing(4)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+
+            if !parsed.evidence.isEmpty {
+                DisclosureGroup(isExpanded: $showEvidence) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(parsed.evidence.indices, id: \.self) { index in
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("•")
+                                Text(markdown(parsed.evidence[index]))
+                                    .textSelection(.enabled)
+                            }
+                        }
+                    }
+                    .font(.callout)
+                    .foregroundStyle(Color.mutedGray)
+                    .padding(.top, 6)
+                } label: {
+                    Text("Evidence (\(parsed.evidence.count))")
+                        .font(.callout)
+                        .fontWeight(.medium)
+                        .foregroundStyle(Color.mutedGray)
+                }
+            }
+
+            if let limitations = parsed.limitations {
+                Label(limitations, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(Color.mutedGray)
+            }
         }
     }
 }
