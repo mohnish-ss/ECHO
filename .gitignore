@@ -15,3 +15,30 @@ DerivedData/
 # Backup copies
 *.backup
 *.orig
+
+# Local signing (copy Local.xcconfig.example)
+Local.xcconfig
+Config.local.xcconfig
+Secrets.xcconfig
+
+# Secrets and keys
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# Local data that may contain captured screen text
+*.sqlite
+*.sqlite-*
+*.store
+*.store-*
+*.db
+chat-history.json
+*.log
+Screenshots/
+Captures/

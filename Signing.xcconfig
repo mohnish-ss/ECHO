@@ -1,0 +1,6 @@
+// Shared signing settings for every target.
+//
+// Your Apple Developer Team ID is kept out of the repository. To build signed:
+//   cp Local.xcconfig.example Local.xcconfig
+// then put your Team ID in Local.xcconfig (it is gitignored).
+#include? "Local.xcconfig"
