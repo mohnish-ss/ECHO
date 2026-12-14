@@ -3,12 +3,16 @@ import SwiftData
 
 struct ProjectDetailView: View {
     let project: Project
+    let activityManager: ActivityManager
     var onBack: (() -> Void)?
     @Query private var events: [Event]
-    @Environment(\.dismiss) private var dismiss
-    
-    init(project: Project, onBack: (() -> Void)? = nil) {
+    @Query(sort: \Project.createdAt) private var allProjects: [Project]
+    @State private var renameTarget: Project?
+    @State private var deleteTarget: Project?
+
+    init(project: Project, activityManager: ActivityManager, onBack: (() -> Void)? = nil) {
         self.project = project
+        self.activityManager = activityManager
         self.onBack = onBack
         // Filter events for this project
         let projectName = project.name
@@ -41,7 +45,8 @@ struct ProjectDetailView: View {
                         onBack?()
                     }) {
                         Image(systemName: "chevron.left")
-                            .font(.system(size: 20, weight: .bold))
+                            .font(.title3)
+                            .fontWeight(.bold)
                             .foregroundStyle(.secondary)
                             .frame(width: 44, height: 44)
                             .background(
@@ -54,6 +59,8 @@ struct ProjectDetailView: View {
                             )
                     }
                     .buttonStyle(.plain)
+                    .help("Back to Projects")
+                    .accessibilityLabel("Back to Projects")
                     .padding(.bottom, 10)
                 }
 
@@ -97,19 +104,48 @@ struct ProjectDetailView: View {
                                 .padding(.top, 4)
                         }
                         
-                        Text("Created \(project.createdAt.formatted(date: .long, time: .omitted))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 4)
+                        HStack(spacing: 8) {
+                            Text("Created \(project.createdAt.formatted(date: .long, time: .omitted))")
+                            if project.isAutoCreated {
+                                Label("Auto-created", systemImage: "sparkles")
+                                    .foregroundStyle(projectColor)
+                            }
+                        }
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 4)
                     }
                     Spacer()
+                    HStack(spacing: 8) {
+                        if project.isAutoCreated {
+                            Button("Keep Project", systemImage: "checkmark.seal") {
+                                activityManager.confirmProject(project)
+                            }
+                            .buttonStyle(PrimaryCapsuleButtonStyle())
+                            .help("Confirm this auto-created project so it's treated like one you made")
+                        }
+                        Menu {
+                            ProjectActionButtons(
+                                project: project,
+                                allProjects: allProjects,
+                                activityManager: activityManager,
+                                onRename: { renameTarget = $0 },
+                                onDelete: { deleteTarget = $0 },
+                                onWillRemove: { _ in onBack?() }
+                            )
+                        } label: {
+                            Label("Actions", systemImage: "ellipsis.circle")
+                        }
+                        .menuStyle(.button)
+                        .fixedSize()
+                    }
                 }
                 
                 // Stats Grid
                 HStack(spacing: 20) {
-                    DetailStatCard(value: String(format: "%.1fh", totalHours), label: "Total Time", icon: "clock.fill", color: projectColor)
-                    DetailStatCard(value: "\(uniqueFiles)", label: "Files Touched", icon: "doc.fill", color: .orange)
-                    DetailStatCard(value: "\(events.count)", label: "Total Events", icon: "chart.bar.fill", color: .purple)
+                    DetailStatCard(value: ActivityStats.formatHours(totalHours), label: "Total Time", icon: "clock.fill", color: projectColor)
+                    DetailStatCard(value: "\(uniqueFiles)", label: uniqueFiles == 1 ? "File Touched" : "Files Touched", icon: "doc.fill", color: .orange)
+                    DetailStatCard(value: "\(events.count)", label: events.count == 1 ? "Event" : "Total Events", icon: "chart.bar.fill", color: .purple)
                 }
                 
                 Divider()
@@ -137,6 +173,8 @@ struct ProjectDetailView: View {
             .padding(30)
         }
         .background(Color.contentBackground)
+        .projectManagement(activityManager: activityManager, renameTarget: $renameTarget,
+                           deleteTarget: $deleteTarget, onWillRemove: { _ in onBack?() })
     }
     
     func getCategoryIcon(_ category: String?) -> String {
@@ -198,7 +236,7 @@ struct ProjectEventRow: View {
     var body: some View {
         HStack(alignment: .top, spacing: 16) {
             Image(systemName: getIcon(for: event.source))
-                .font(.system(size: 20))
+                .font(.title3)
                 .frame(width: 40, height: 40)
                 .background(Color.cardBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 10))

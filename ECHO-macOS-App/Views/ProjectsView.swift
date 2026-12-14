@@ -13,6 +13,8 @@ struct ProjectsView: View {
     @State private var newProjectName = ""
     @State private var newProjectDescription = ""
     @State private var newProjectColor: Color = .blue
+    @State private var renameTarget: Project?
+    @State private var deleteTarget: Project?
 
     static var projectEventsDescriptor: FetchDescriptor<Event> {
         var descriptor = FetchDescriptor<Event>(
@@ -43,14 +45,18 @@ struct ProjectsView: View {
     var body: some View {
         Group {
             if let project = selectedProject {
-                ProjectDetailView(project: project, onBack: {
+                ProjectDetailView(project: project, activityManager: activityManager, onBack: {
                     selectedProject = nil
                 })
+                // A rename changes the name the detail view's query filters on
+                .id(project.name)
             } else {
                 projectsListContent
             }
         }
         .padding(30)
+        .projectManagement(activityManager: activityManager, renameTarget: $renameTarget,
+                           deleteTarget: $deleteTarget, onWillRemove: removeFromView)
         .sheet(isPresented: $showingAddProject) {
             AddProjectSheet(
                 projectName: $newProjectName,
@@ -98,30 +104,21 @@ struct ProjectsView: View {
             
             // Stats Grid
             HStack(spacing: 20) {
-                ProjectStatCard(value: ActivityStats.formatHours(totalHours), label: "Total Hours")
-                ProjectStatCard(value: "\(projects.count)", label: "Active Projects")
-                ProjectStatCard(value: "\(events.count)", label: "Tracked Events")
+                ProjectStatCard(value: ActivityStats.formatHours(totalHours), label: "Total Time")
+                ProjectStatCard(value: "\(projects.count)", label: projects.count == 1 ? "Project" : "Projects")
+                ProjectStatCard(value: "\(events.count)", label: events.count == 1 ? "Tracked Event" : "Tracked Events")
             }
             
             // Projects List
             ScrollView {
                 if projects.isEmpty {
-                    VStack(spacing: 12) {
-                        Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 48))
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 60)
-                        Text("No projects yet")
-                            .font(.title3)
-                            .fontWeight(.medium)
-                        Text("Projects will be auto-created as you work, or click 'New Project'")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
+                    EmptyStateView(
+                        icon: "folder.badge.plus",
+                        title: "No projects yet",
+                        message: "ECHO creates projects as it notices sustained work, or add one with New Project.",
+                        actionTitle: "New Project",
+                        action: { showingAddProject = true }
+                    )
                 } else {
                     VStack(spacing: 16) {
                         ForEach(projects) { project in
@@ -137,6 +134,16 @@ struct ProjectsView: View {
                                 )
                             }
                             .buttonStyle(PlainButtonStyle())
+                            .contextMenu {
+                                ProjectActionButtons(
+                                    project: project,
+                                    allProjects: projects,
+                                    activityManager: activityManager,
+                                    onRename: { renameTarget = $0 },
+                                    onDelete: { deleteTarget = $0 },
+                                    onWillRemove: removeFromView
+                                )
+                            }
                         }
                     }
                 }
@@ -144,6 +151,13 @@ struct ProjectsView: View {
         }
     }
     
+    /// Stop showing a project that is about to be deleted or merged away
+    private func removeFromView(_ project: Project) {
+        if selectedProject?.persistentModelID == project.persistentModelID {
+            selectedProject = nil
+        }
+    }
+
     private func addProject() {
         // Goes through the manager so a duplicate or empty name isn't created
         activityManager.createProject(
@@ -170,7 +184,8 @@ struct ProjectStatCard: View {
     var body: some View {
         VStack(spacing: 8) {
             Text(value)
-                .font(.system(size: 32, weight: .bold))
+                .font(.largeTitle)
+                .fontWeight(.bold)
             Text(label)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -213,7 +228,7 @@ struct ProjectRowItem: View {
                         .frame(width: 40, height: 40)
                     Image(systemName: getCategoryIcon(project.category))
                         .foregroundStyle(projectColor)
-                        .font(.system(size: 18))
+                        .font(.title3)
                 }
                 
                 VStack(alignment: .leading, spacing: 16) {
@@ -257,9 +272,9 @@ struct ProjectRowItem: View {
                     
                     // Stats
                     HStack(spacing: 24) {
-                        Label(String(format: "%.1fh", hours), systemImage: "clock.fill")
-                        Label("\(files) files", systemImage: "doc.fill")
-                        Label("\(eventCount) events", systemImage: "calendar")
+                        Label(ActivityStats.formatHours(hours), systemImage: "clock.fill")
+                        Label(DisplayFormat.count(files, "file"), systemImage: "doc.fill")
+                        Label(DisplayFormat.count(eventCount, "event"), systemImage: "calendar")
                     }
                     .font(.callout)
                     .foregroundStyle(.secondary)

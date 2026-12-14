@@ -151,8 +151,9 @@ struct ProfileView: View {
                             VStack(spacing: 8) {
                                 // Hours label
                                 if hours > 0 {
-                                    Text(hours >= 1 ? String(format: "%.1fh", hours) : String(format: "%.0fm", hours * 60))
-                                        .font(.system(size: 10, weight: .medium))
+                                    Text(ActivityStats.formatHours(hours))
+                                        .font(.caption2)
+                                        .fontWeight(.medium)
                                         .foregroundStyle(isToday ? .blue : .secondary)
                                 }
                                 
