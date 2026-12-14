@@ -50,6 +50,7 @@ struct TimelineView: View {
                 Text("Timeline")
                     .font(.largeTitle)
                     .fontWeight(.bold)
+                    .foregroundStyle(.white)
                 Text("Your day as work sessions")
                     .font(.subheadline)
                     .foregroundStyle(Color.mutedGray)
@@ -184,6 +185,8 @@ struct SessionRow: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 Button {
+                    // Single-event sessions have nothing to expand. (Not `.disabled`, which dims the row.)
+                    guard session.entries.count > 1 else { return }
                     withAnimation(.easeInOut(duration: 0.2)) { isExpanded.toggle() }
                 } label: {
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -216,7 +219,6 @@ struct SessionRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .disabled(session.entries.count < 2)
                 .accessibilityHint(session.entries.count > 1 ? (isExpanded ? "Hide events" : "Show events") : "")
 
                 if isExpanded {

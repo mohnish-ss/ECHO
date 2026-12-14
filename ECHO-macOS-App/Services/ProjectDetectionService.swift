@@ -174,6 +174,11 @@ nonisolated enum ProjectRules {
         // Short all-caps names are usually acronyms, not projects
         if name.count < 5 && name == name.uppercased() { return false }
         if systemNames.contains(lower) { return false }
+        // OCR noise like "ECH(4naeOS-App": only letters, digits, space, - _ . and mostly letters
+        let allowed = CharacterSet.letters.union(.decimalDigits).union(CharacterSet(charactersIn: " -_."))
+        guard name.unicodeScalars.allSatisfy(allowed.contains) else { return false }
+        let letters = name.unicodeScalars.filter(CharacterSet.letters.contains).count
+        if Double(letters) < Double(name.unicodeScalars.count) * 0.7 { return false }
         return true
     }
 }

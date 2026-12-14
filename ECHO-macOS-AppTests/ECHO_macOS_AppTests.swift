@@ -215,6 +215,14 @@ struct ProjectRulesTests {
         #expect(ProjectRules.isValidProjectName("Orbital"))
     }
 
+    @Test func garbledOCRNamesAreRejected() {
+        #expect(!ProjectRules.isValidProjectName("ECH(4naeOS-App"))
+        #expect(!ProjectRules.isValidProjectName("a1b2c3d4"))
+        #expect(ProjectRules.isValidProjectName("ECHO-macOS-App"))
+        #expect(ProjectRules.isValidProjectName("SpendLog"))
+        #expect(ProjectRules.isValidProjectName("my_project"))
+    }
+
     @Test func plainProseIsNotAProject() {
         let result = ProjectRules.detect(appName: "Terminal", windowTitle: "zsh",
                                          text: "Hello World This Is Text", existingProjects: [])
