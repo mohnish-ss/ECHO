@@ -63,6 +63,9 @@ final class ActivityManager {
     /// Whether compilation is in progress
     private(set) var isCompiling = false
 
+    /// When the screen was last captured successfully (for the status shown in the sidebar and menu bar)
+    private(set) var lastCaptureAt: Date?
+
     // MARK: - Private Properties
 
     private enum Keys {
@@ -271,6 +274,7 @@ final class ActivityManager {
         guard let capture = await windowManager.captureMainScreen(excludedApps: PrivacySettings.excludedApps) else {
             return
         }
+        lastCaptureAt = capturedAt
         let ocrResults = await ocrEngine.recognizeText(in: capture.image, imageSize: capture.size)
 
         let snapshots = Self.windowSnapshots(from: ocrResults, windows: capture.windows, capturedAt: capturedAt)
@@ -516,6 +520,64 @@ final class ActivityManager {
             isAutoCreated: isAutoCreated
         ))
         saveContext("project")
+    }
+
+    // MARK: - Managing Projects
+
+    private func events(inProject name: String) -> [Event] {
+        guard let context = modelContext else { return [] }
+        let descriptor = FetchDescriptor<Event>(predicate: #Predicate { $0.projectName == name })
+        return (try? context.fetch(descriptor)) ?? []
+    }
+
+    /// Rename a project and every event assigned to it.
+    /// Returns false when the name is empty or already used by another project.
+    @discardableResult
+    func renameProject(_ project: Project, to newName: String) -> Bool {
+        guard let context = modelContext else { return false }
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        guard trimmed != project.name else { return true }
+
+        let normalized = Self.normalizedProjectName(trimmed)
+        let others = ((try? context.fetch(FetchDescriptor<Project>())) ?? []).filter { $0.persistentModelID != project.persistentModelID }
+        guard !others.contains(where: { Self.normalizedProjectName($0.name) == normalized }) else { return false }
+
+        for event in events(inProject: project.name) {
+            event.projectName = trimmed
+        }
+        project.name = trimmed
+        saveContext("project rename")
+        fetchTodayEvents()
+        return true
+    }
+
+    /// Move every event of `source` into `target`, then delete `source`.
+    func mergeProject(_ source: Project, into target: Project) {
+        guard let context = modelContext, source.persistentModelID != target.persistentModelID else { return }
+        for event in events(inProject: source.name) {
+            event.projectName = target.name
+        }
+        context.delete(source)
+        saveContext("project merge")
+        fetchTodayEvents()
+    }
+
+    /// Delete a project. Its events are kept but no longer belong to any project.
+    func deleteProject(_ project: Project) {
+        guard let context = modelContext else { return }
+        for event in events(inProject: project.name) {
+            event.projectName = nil
+        }
+        context.delete(project)
+        saveContext("project deletion")
+        fetchTodayEvents()
+    }
+
+    /// Mark an auto-created project as one the user wants to keep.
+    func confirmProject(_ project: Project) {
+        project.isAutoCreated = false
+        saveContext("project confirmation")
     }
 
     // MARK: - Events

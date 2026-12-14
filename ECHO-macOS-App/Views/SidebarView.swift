@@ -5,7 +5,7 @@ extension Color {
     static let sidebarBackground = Color(red: 0.06, green: 0.06, blue: 0.07)
     static let cardBackground = Color(red: 0.10, green: 0.10, blue: 0.12)
     static let contentBackground = Color(red: 0.08, green: 0.08, blue: 0.09)
-    static let mutedGray = Color(red: 0.50, green: 0.50, blue: 0.55)
+    static let mutedGray = Color(red: 0.60, green: 0.60, blue: 0.65)
     static let subtleBorder = Color.white.opacity(0.12)
     static let glassFill = Color.white.opacity(0.08)
     static let glassStroke = Color.white.opacity(0.15)
@@ -67,30 +67,31 @@ struct SidebarView: View {
             
             Spacer()
             
-            // Status Card with glass effect
-            VStack(spacing: 14) {
-                VStack(spacing: 8) {
-                    HStack(spacing: 8) {
-                        Circle()
-                            .fill(activityManager.isAutoCapturing ? Color.green.opacity(0.9) : Color.yellow.opacity(0.8))
-                            .frame(width: 10, height: 10)
-                            .shadow(color: activityManager.isAutoCapturing ? Color.green.opacity(0.5) : .clear, radius: 4)
-                        Text(activityManager.isAutoCapturing ? "Tracking Active" : "Tracking Paused")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.9))
+            // Status card: tracking state and one Pause/Resume button
+            SwiftUI.TimelineView(.periodic(from: .now, by: 5)) { context in
+                VStack(spacing: 12) {
+                    VStack(spacing: 6) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(activityManager.isAutoCapturing ? Color.green.opacity(0.9) : Color.yellow.opacity(0.8))
+                                .frame(width: 10, height: 10)
+                                .shadow(color: activityManager.isAutoCapturing ? Color.green.opacity(0.5) : .clear, radius: 4)
+                            Text(activityManager.isAutoCapturing ? "Tracking" : "Paused")
+                                .font(.subheadline)
+                                .fontWeight(.medium)
+                                .foregroundStyle(.white.opacity(0.9))
+                        }
+
+                        Text(activityManager.isAutoCapturing
+                             ? DisplayFormat.captureStatus(lastCaptureAt: activityManager.lastCaptureAt, now: context.date)
+                             : "Resume to keep recording activity")
+                            .font(.caption)
+                            .multilineTextAlignment(.center)
+                            .foregroundStyle(Color.mutedGray)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity)
                     }
-                    
-                    Text("\(activityManager.pendingCount) capture\(activityManager.pendingCount == 1 ? "" : "s") ready to compile")
-                        .font(.system(size: 12))
-                        .multilineTextAlignment(.center)
-                        .foregroundStyle(Color.mutedGray)
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.8)
-                        .frame(maxWidth: .infinity)
-                }
-                
-                HStack(spacing: 4) {
-                    // Pause/Resume Button
+
                     Button {
                         if activityManager.isAutoCapturing {
                             activityManager.stopTracking()
@@ -98,56 +99,21 @@ struct SidebarView: View {
                             activityManager.startTracking()
                         }
                     } label: {
-                        Text(activityManager.isAutoCapturing ? "Pause" : "Resume")
-                            .font(.system(size: 11, weight: .medium))
+                        Label(activityManager.isAutoCapturing ? "Pause" : "Resume",
+                              systemImage: activityManager.isAutoCapturing ? "pause.fill" : "play.fill")
+                            .font(.caption)
+                            .fontWeight(.medium)
                             .foregroundStyle(.white.opacity(0.9))
-                            .frame(minWidth: 55)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 12)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 7)
                             .background {
                                 Color.clear
                                     .glassEffect()
                                     .clipShape(Capsule())
                             }
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    
-                    // Settings Button
-                    Button {
-                        selection = .settings
-                    } label: {
-                        Text("Settings")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .frame(minWidth: 55)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 12)
-                            .background {
-                                Color.clear
-                                    .glassEffect()
-                                    .clipShape(Capsule())
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    
-                    // Compile Button (accent)
-                    Button {
-                        activityManager.compilePendingCaptures()
-                    } label: {
-                        Text("Compile")
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                            .frame(minWidth: 55)
-                            .padding(.vertical, 6)
-                            .padding(.horizontal, 12)
-                            .background {
-                                Capsule()
-                                    .fill(Color.blue.opacity(0.5))
-                                    .glassEffect()
-                            }
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(activityManager.pendingCount == 0 || activityManager.isCompiling)
                 }
             }
             .padding(18)
@@ -178,10 +144,11 @@ struct SidebarRow: View {
         Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: item.icon)
-                    .font(.system(size: 17, weight: .regular))
+                    .font(.body)
                     .frame(width: 22)
                 Text(item.rawValue)
-                    .font(.system(size: 15, weight: .medium))
+                    .font(.body)
+                    .fontWeight(.medium)
                 Spacer()
             }
             .padding(.vertical, 11)

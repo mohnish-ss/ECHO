@@ -11,19 +11,20 @@ import SwiftData
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     let activityManager: ActivityManager
-    @State private var selection: NavigationItem? = .dashboard
+    @Bindable var navigation: AppNavigation
+    @AppStorage("hasCompletedOnboarding") private var hasCompletedOnboarding = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            SidebarView(activityManager: activityManager, selection: $selection)
+            SidebarView(activityManager: activityManager, selection: $navigation.selection)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 260, max: 300)
         } detail: {
             ZStack {
                 Color.contentBackground
                     .ignoresSafeArea()
                 
-                switch selection {
+                switch navigation.selection {
                 case .dashboard:
                     DashboardView(activityManager: activityManager)
                 case .timeline:
@@ -46,10 +47,19 @@ struct ContentView: View {
         .onAppear {
             activityManager.configure(with: modelContext)
         }
+        .sheet(isPresented: Binding(
+            get: { !hasCompletedOnboarding },
+            set: { if !$0 { hasCompletedOnboarding = true } }
+        )) {
+            OnboardingView(activityManager: activityManager) {
+                hasCompletedOnboarding = true
+            }
+            .interactiveDismissDisabled()
+        }
     }
 }
 
 #Preview {
-    ContentView(activityManager: ActivityManager())
+    ContentView(activityManager: ActivityManager(), navigation: AppNavigation())
         .modelContainer(for: [Event.self, Project.self], inMemory: true)
 }

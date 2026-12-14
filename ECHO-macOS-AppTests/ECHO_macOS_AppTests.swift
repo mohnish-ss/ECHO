@@ -243,3 +243,142 @@ struct SummaryAlignmentTests {
         #expect(result == ["Claude", "Writing report"])
     }
 }
+
+// MARK: - Display formatting
+
+struct DisplayFormatTests {
+
+    @Test func pluralization() {
+        #expect(DisplayFormat.count(1, "file") == "1 file")
+        #expect(DisplayFormat.count(0, "file") == "0 files")
+        #expect(DisplayFormat.count(3, "event") == "3 events")
+        #expect(DisplayFormat.count(2, "category", plural: "categories") == "2 categories")
+    }
+
+    @Test func durations() {
+        #expect(DisplayFormat.duration(5) == "<1m")
+        #expect(DisplayFormat.duration(37 * 60) == "37m")
+        #expect(DisplayFormat.duration(2 * 3600 + 15 * 60) == "2h 15m")
+    }
+
+    @Test func captureStatus() {
+        let now = date(7, 12)
+        #expect(DisplayFormat.captureStatus(lastCaptureAt: nil, now: now) == "Idle, waiting for activity")
+        #expect(DisplayFormat.captureStatus(lastCaptureAt: now.addingTimeInterval(-12), now: now) == "Last capture 12s ago")
+        #expect(DisplayFormat.captureStatus(lastCaptureAt: now.addingTimeInterval(-180), now: now) == "Last capture 3m ago")
+        #expect(DisplayFormat.captureStatus(lastCaptureAt: now.addingTimeInterval(-600), now: now) == "Idle, waiting for activity")
+    }
+}
+
+// MARK: - Day breakdown
+
+struct DayBreakdownTests {
+
+    @Test func topFivePlusOther() {
+        let hours = ["A": 3.0, "B": 2.0, "C": 1.5, "D": 1.0, "E": 0.5, "F": 0.25, "G": 0.25, "H": 0]
+        let segments = DayBreakdown.segments(from: hours)
+        #expect(segments.map(\.name) == ["A", "B", "C", "D", "E", "Other"])
+        #expect(segments.last?.hours == 0.5)
+        #expect(segments.last?.isOther == true)
+    }
+
+    @Test func noOtherWhenFewApps() {
+        let segments = DayBreakdown.segments(from: ["Xcode": 1, "Safari": 2])
+        #expect(segments.map(\.name) == ["Safari", "Xcode"])
+    }
+
+    @Test func paletteIndexIsStableAndInRange() {
+        let first = DayBreakdown.paletteIndex(for: "Xcode", paletteSize: 8)
+        #expect(first == DayBreakdown.paletteIndex(for: "xcode", paletteSize: 8))
+        #expect((0..<8).contains(first))
+        // Pinned value: the hash must not change between launches or releases
+        #expect(DayBreakdown.paletteIndex(for: "a", paletteSize: 8) == (5381 * 33 + 97) % 8)
+    }
+}
+
+// MARK: - Timeline sessions
+
+struct SessionGrouperTests {
+
+    private func entry(_ index: Int, _ time: Date, _ app: String, _ project: String? = nil, _ summary: String = "") -> SessionGrouper.Entry {
+        .init(index: index, timestamp: time, app: app, project: project, summary: summary.isEmpty ? "s\(index)" : summary)
+    }
+
+    @Test func consecutiveSameAppEventsMerge() {
+        let sessions = SessionGrouper.group([
+            entry(0, date(7, 13, 5), "Xcode"),
+            entry(1, date(7, 13, 20), "Xcode"),
+            entry(2, date(7, 13, 42), "Xcode"),
+        ], minimumDuration: 5)
+        #expect(sessions.count == 1)
+        #expect(sessions[0].duration == 37 * 60)
+        #expect(sessions[0].summaries == ["s0", "s1", "s2"])
+    }
+
+    @Test func appChangeOrLongGapSplits() {
+        let sessions = SessionGrouper.group([
+            entry(0, date(7, 9), "Xcode"),
+            entry(1, date(7, 9, 10), "Safari"),
+            entry(2, date(7, 9, 20), "Xcode"),
+            entry(3, date(7, 10, 30), "Xcode"), // 70 min gap
+        ], minimumDuration: 5)
+        #expect(sessions.map(\.app) == ["Xcode", "Safari", "Xcode", "Xcode"])
+    }
+
+    @Test func differentProjectsSplit() {
+        let sessions = SessionGrouper.group([
+            entry(0, date(7, 9), "Xcode", "ECHO"),
+            entry(1, date(7, 9, 5), "Xcode", "Other"),
+        ], minimumDuration: 5)
+        #expect(sessions.count == 2)
+    }
+
+    @Test func singleEventGetsMinimumDurationAndInputOrderDoesNotMatter() {
+        let sessions = SessionGrouper.group([
+            entry(1, date(7, 9, 10), "Xcode", nil, "same"),
+            entry(0, date(7, 9), "Xcode", nil, "same"),
+            entry(2, date(7, 11), "Mail"),
+        ], minimumDuration: 30)
+        #expect(sessions.count == 2)
+        #expect(sessions[0].entries.map(\.index) == [0, 1])
+        #expect(sessions[0].summaries == ["same"])
+        #expect(sessions[1].duration == 30)
+    }
+}
+
+// MARK: - Ask answer parsing
+
+struct AskAnswerParserTests {
+
+    @Test func fullFormat() {
+        let text = """
+        Answer: You worked 2h 15m today.
+        Evidence:
+        - 9:05 AM Xcode: editing ActivityStats.swift
+        - 10:20 AM Safari: reading SwiftUI docs
+        Limitations: No data before 9 AM.
+        """
+        let parsed = AskAnswerParser.parse(text)
+        #expect(parsed?.answer == "You worked 2h 15m today.")
+        #expect(parsed?.evidence == ["9:05 AM Xcode: editing ActivityStats.swift", "10:20 AM Safari: reading SwiftUI docs"])
+        #expect(parsed?.limitations == "No data before 9 AM.")
+    }
+
+    @Test func missingSectionsAndBoldLabels() {
+        let parsed = AskAnswerParser.parse("**Answer:** Mostly coding in Xcode.")
+        #expect(parsed?.answer == "Mostly coding in Xcode.")
+        #expect(parsed?.evidence == [])
+        #expect(parsed?.limitations == nil)
+    }
+
+    @Test func multilineAnswerAndBulletStyles() {
+        let parsed = AskAnswerParser.parse("Answer:\nFirst line.\nSecond line.\nEvidence:\n• one\n* two")
+        #expect(parsed?.answer == "First line.\nSecond line.")
+        #expect(parsed?.evidence == ["one", "two"])
+    }
+
+    @Test func freeTextFallsBack() {
+        #expect(AskAnswerParser.parse("You worked about two hours today.") == nil)
+        #expect(AskAnswerParser.parse("Answer:   ") == nil)
+    }
+}
