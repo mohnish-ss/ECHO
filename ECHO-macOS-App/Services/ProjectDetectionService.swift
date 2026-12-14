@@ -14,7 +14,7 @@ final class ProjectDetectionService {
         if let result = ProjectRules.detect(
             appName: event.source,
             windowTitle: event.windowName ?? "",
-            text: [event.text, event.ocrText ?? ""].joined(separator: "\n"),
+            text: [event.text, event.readableOCRText ?? ""].joined(separator: "\n"),
             existingProjects: existingProjects
         ) {
             return result

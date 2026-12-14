@@ -56,16 +56,29 @@ enum ChatHistoryStore {
 
     static func load() -> [ChatMessage] {
         migrateFromUserDefaultsIfNeeded()
-        guard let url = fileURL, let data = try? Data(contentsOf: url) else { return [] }
+        guard let url = fileURL, let stored = try? Data(contentsOf: url) else { return [] }
+        // Files from older builds are plain JSON; TextVault passes those through unchanged
+        let data: Data?
+        if stored.starts(with: TextVault.fileMagic) {
+            data = TextVault.appKey.flatMap { TextVault.decrypt(stored, key: $0) }
+        } else {
+            data = stored
+        }
+        guard let data else { return [] }
         return (try? JSONDecoder().decode([ChatMessage].self, from: data)) ?? []
     }
 
+    /// Saved encrypted when the Keychain key is available, and kept out of backups
+    /// (the key never leaves this Mac, so a backup copy couldn't be read anyway).
     static func save(_ messages: [ChatMessage]) {
-        guard let url = fileURL else { return }
+        guard var url = fileURL else { return }
         let trimmed = Array(messages.suffix(maxStoredMessages))
-        if let data = try? JSONEncoder().encode(trimmed) {
-            try? data.write(to: url, options: .atomic)
-        }
+        guard let json = try? JSONEncoder().encode(trimmed) else { return }
+        let data = TextVault.appKey.flatMap { TextVault.encrypt(json, key: $0) } ?? json
+        try? data.write(to: url, options: .atomic)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     static func clear() {

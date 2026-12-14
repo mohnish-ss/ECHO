@@ -390,3 +390,67 @@ struct AskAnswerParserTests {
         #expect(AskAnswerParser.parse("Answer:   ") == nil)
     }
 }
+
+// MARK: - Redaction
+
+struct SensitiveTextRedactorTests {
+
+    @Test func emailsPhonesAndSSNs() {
+        let out = SensitiveTextRedactor.redact("Mail jane.doe+work@example.co.uk or call (613) 555-0199, SSN 123-45-6789")
+        #expect(out == "Mail [EMAIL] or call [PHONE], SSN [SSN]")
+    }
+
+    @Test func onlyLuhnValidCardsAreRedacted() {
+        #expect(SensitiveTextRedactor.redact("Card 4111 1111 1111 1111 exp 12/29") == "Card [CARD] exp 12/29")
+        #expect(SensitiveTextRedactor.redact("Order 4111 1111 1111 1112") == "Order 4111 1111 1111 1112")
+    }
+
+    @Test func apiKeysTokensAndLabelledSecrets() {
+        #expect(SensitiveTextRedactor.redact("key ghp_abcdefghijklmnopqrstuvwxyz0123456789") == "key [API_KEY]")
+        #expect(SensitiveTextRedactor.redact("AKIAIOSFODNN7EXAMPLE") == "[API_KEY]")
+        #expect(SensitiveTextRedactor.redact("OPENAI sk-proj-abcDEF1234567890ghijKL") == "OPENAI [API_KEY]")
+        #expect(SensitiveTextRedactor.redact("Password: hunter2!") == "Password: [REDACTED]")
+        #expect(SensitiveTextRedactor.redact("api_key=abc123") == "api_key=[REDACTED]")
+        #expect(SensitiveTextRedactor.redact("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U") == "[TOKEN]")
+        #expect(SensitiveTextRedactor.redact("sha 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08") == "sha [SECRET]")
+    }
+
+    @Test func ordinaryWorkTextIsUntouched() {
+        let text = "Editing ActivityStats.swift line 42 in ECHO-macOS-App, 2026-12-14 at 10:30"
+        #expect(SensitiveTextRedactor.redact(text) == text)
+    }
+}
+
+// MARK: - Encryption at rest
+
+import CryptoKit
+
+struct TextVaultTests {
+    private let key = SymmetricKey(size: .bits256)
+
+    @Test func stringRoundTrip() throws {
+        let sealed = try #require(TextVault.encrypt("Reviewing ECHO PR", key: key))
+        #expect(sealed.hasPrefix(TextVault.stringPrefix))
+        #expect(!sealed.contains("Reviewing"))
+        #expect(TextVault.decrypt(sealed, key: key) == "Reviewing ECHO PR")
+    }
+
+    @Test func legacyPlainTextReadsAsIs() {
+        #expect(TextVault.decrypt("old unencrypted OCR text", key: key) == "old unencrypted OCR text")
+        let json = Data("[{\"a\":1}]".utf8)
+        #expect(TextVault.decrypt(json, key: key) == json)
+    }
+
+    @Test func wrongKeyOrCorruptDataGivesNil() throws {
+        let sealed = try #require(TextVault.encrypt("secret", key: key))
+        #expect(TextVault.decrypt(sealed, key: SymmetricKey(size: .bits256)) == nil)
+        #expect(TextVault.decrypt(TextVault.stringPrefix + "not-base64!", key: key) == nil)
+    }
+
+    @Test func fileRoundTrip() throws {
+        let json = Data("[{\"content\":\"hi\"}]".utf8)
+        let sealed = try #require(TextVault.encrypt(json, key: key))
+        #expect(sealed.starts(with: TextVault.fileMagic))
+        #expect(TextVault.decrypt(sealed, key: key) == json)
+    }
+}

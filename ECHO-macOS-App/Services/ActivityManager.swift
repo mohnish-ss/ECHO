@@ -277,7 +277,9 @@ final class ActivityManager {
         lastCaptureAt = capturedAt
         let ocrResults = await ocrEngine.recognizeText(in: capture.image, imageSize: capture.size)
 
+        // Strip emails, card numbers, keys and similar before anything is stored or sent to the model
         let snapshots = Self.windowSnapshots(from: ocrResults, windows: capture.windows, capturedAt: capturedAt)
+            .map(\.redacted)
         guard !snapshots.isEmpty else { return }
 
         pendingCaptures.append(PendingCapture(timestamp: capturedAt, windowSnapshots: snapshots))
@@ -405,7 +407,7 @@ final class ActivityManager {
         // 5. Create events stamped with their capture time, keeping raw OCR text
         var created: [Event] = []
         for (index, window) in windows.enumerated() {
-            let summary = index < summaries.count ? summaries[index] : window.windowTitle
+            let summary = SensitiveTextRedactor.redact(index < summaries.count ? summaries[index] : window.windowTitle)
             let meta = "{\"textCount\":\(window.textCount),\"deduplicated\":true,\"ocrBacked\":true}"
 
             if let event = addEvent(

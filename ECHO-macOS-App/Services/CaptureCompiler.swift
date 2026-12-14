@@ -126,3 +126,16 @@ nonisolated enum CaptureCompiler {
         return Double(a.intersection(b).count) / Double(union)
     }
 }
+
+extension WindowSnapshot {
+    /// The same snapshot with sensitive text (emails, card numbers, keys…) replaced by placeholders.
+    nonisolated var redacted: WindowSnapshot {
+        WindowSnapshot(
+            appName: appName,
+            windowTitle: SensitiveTextRedactor.redact(windowTitle),
+            ocrTextContent: SensitiveTextRedactor.redact(ocrTextContent),
+            textCount: textCount,
+            capturedAt: capturedAt
+        )
+    }
+}

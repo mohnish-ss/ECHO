@@ -200,7 +200,7 @@ final class NativeLLMService {
     func classifyProject(event: Event, existingProjects: [String]) async throws -> (name: String, category: String) {
         let existingList = existingProjects.isEmpty ? "None yet" : existingProjects.prefix(30).joined(separator: ", ")
 
-        let combinedContent = [event.text, event.ocrText ?? ""]
+        let combinedContent = [event.text, event.readableOCRText ?? ""]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
         let safeContent = combinedContent.prefix(900).replacingOccurrences(of: "\n", with: " ")
@@ -352,7 +352,7 @@ final class NativeLLMService {
             if let project = event.projectName, !project.isEmpty { line += " | proj:\(project)" }
             let summary = event.text.prefix(100).replacingOccurrences(of: "\n", with: " ")
             line += " | summary: \(summary)\n"
-            if let ocr = event.ocrText?.prefix(120).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces),
+            if let ocr = event.readableOCRText?.prefix(120).replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces),
                !ocr.isEmpty, ocr != summary {
                 line += "    OCR: \(ocr)\n"
             }
