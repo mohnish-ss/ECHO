@@ -3,6 +3,9 @@ import SwiftData
 
 @main
 struct ECHO_macOS_AppApp: App {
+    /// One capture pipeline for the whole app, no matter how the window is opened or reopened
+    @State private var activityManager = ActivityManager()
+
     var sharedModelContainer: ModelContainer = {
         let schema = Schema([
             Event.self,
@@ -18,8 +21,9 @@ struct ECHO_macOS_AppApp: App {
     }()
 
     var body: some Scene {
-        WindowGroup {
-            ContentView()
+        // `Window` (not `WindowGroup`) so there's only ever one ECHO window
+        Window("ECHO", id: "main") {
+            ContentView(activityManager: activityManager)
         }
         .modelContainer(sharedModelContainer)
     }

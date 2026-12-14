@@ -1,10 +1,10 @@
 import SwiftUI
 
 struct ProfileView: View {
-    // Persistent profile data
-    @AppStorage("userName") private var userName = "John Doe"
-    @AppStorage("userTitle") private var userTitle = "Full-Stack Developer"
-    @AppStorage("userEmail") private var userEmail = "john@example.com"
+    // Persistent profile data (empty until the user fills it in)
+    @AppStorage("userName") private var userName = ""
+    @AppStorage("userTitle") private var userTitle = ""
+    @AppStorage("userEmail") private var userEmail = ""
     @State private var showingEditProfile = false
     
     // Temporary state for editing
@@ -15,34 +15,28 @@ struct ProfileView: View {
     // Activity manager for real stats
     @Bindable var activityManager: ActivityManager
     
-    private let dayLabels = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+    private var stats: ProfileStats { activityManager.profileStats }
+    private let dayLabels = ActivityStats.weekdayLabels()
     
-    // Calculate real statistics from events
     var totalHoursTracked: String {
-        let hours = activityManager.calculateTotalHours()
-        if hours >= 1 {
-            return String(format: "%.0fh", hours)
-        } else {
-            return String(format: "%.0fm", hours * 60)
-        }
+        ActivityStats.formatHours(stats.totalHours)
     }
     
     var activeStreak: String {
-        let days = activityManager.calculateWorkStreak()
+        let days = stats.streakDays
         return "\(days) day\(days == 1 ? "" : "s")"
     }
     
     var weeklyHours: String {
-        let hours = activityManager.calculateWeeklyHours()
-        if hours >= 1 {
-            return String(format: "%.1f", hours)
-        } else {
-            return String(format: "%.0f min", hours * 60)
-        }
+        ActivityStats.formatHours(stats.weeklyHours)
     }
     
     var dailyHours: [Double] {
-        activityManager.calculateDailyHoursThisWeek()
+        stats.dailyHours
+    }
+    
+    var displayName: String {
+        userName.trimmingCharacters(in: .whitespaces).isEmpty ? "Your Name" : userName
     }
     
     var userInitials: String {
@@ -52,13 +46,12 @@ struct ProfileView: View {
         } else if let first = components.first {
             return String(first.prefix(2)).uppercased()
         }
-        return "JD"
+        return "?"
     }
     
-    /// Which weekday index is today (Mon=0, Sun=6)
+    /// Which weekday index is today, in the calendar's week order
     var todayIndex: Int {
-        let weekday = Calendar.current.component(.weekday, from: Date())
-        return weekday == 1 ? 6 : weekday - 2
+        ActivityStats.weekdayIndex(for: Date())
     }
     
     var body: some View {
@@ -77,18 +70,23 @@ struct ProfileView: View {
                         )
                     
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(userName)
+                        Text(displayName)
                             .font(.title)
                             .fontWeight(.bold)
-                        Text(userTitle)
-                            .foregroundStyle(.secondary)
-                        
-                        HStack(spacing: 16) {
-                            Label(userEmail, systemImage: "envelope")
+                            .foregroundStyle(userName.isEmpty ? Color.secondary : Color.primary)
+                        if !userTitle.isEmpty {
+                            Text(userTitle)
+                                .foregroundStyle(.secondary)
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                        
+                        if !userEmail.isEmpty {
+                            HStack(spacing: 16) {
+                                Label(userEmail, systemImage: "envelope")
+                            }
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 4)
+                        }
                     }
                     
                     Spacer()
@@ -136,7 +134,7 @@ struct ProfileView: View {
                         
                         Spacer()
                         
-                        Text("\(weeklyHours) hours total")
+                        Text("\(weeklyHours) total")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -189,7 +187,7 @@ struct ProfileView: View {
                         .font(.title3)
                         .fontWeight(.semibold)
                     
-                    let topApps = calculateTopAppsThisWeek()
+                    let topApps = stats.topApps
                     
                     if topApps.isEmpty {
                         HStack {
@@ -206,7 +204,7 @@ struct ProfileView: View {
                             Spacer()
                         }
                     } else {
-                        let maxCount = topApps.first?.count ?? 1
+                        let maxHours = max(topApps.first?.hours ?? 1, 0.01)
                         
                         ForEach(topApps, id: \.name) { app in
                             HStack(spacing: 12) {
@@ -218,14 +216,15 @@ struct ProfileView: View {
                                 GeometryReader { geo in
                                     RoundedRectangle(cornerRadius: 4)
                                         .fill(Color.blue.opacity(0.5))
-                                        .frame(width: max(geo.size.width * CGFloat(app.count) / CGFloat(maxCount), 4))
+                                        .frame(width: max(geo.size.width * CGFloat(app.hours / maxHours), 4))
                                 }
                                 .frame(height: 20)
                                 
-                                Text("\(app.count)")
+                                Text(ActivityStats.formatHours(app.hours))
                                     .font(.caption)
+                                    .monospacedDigit()
                                     .foregroundStyle(.secondary)
-                                    .frame(width: 30, alignment: .trailing)
+                                    .frame(width: 60, alignment: .trailing)
                             }
                         }
                     }
@@ -258,22 +257,6 @@ struct ProfileView: View {
                 }
             )
         }
-    }
-    
-    private func calculateTopAppsThisWeek() -> [(name: String, count: Int)] {
-        let calendar = Calendar.current
-        let now = Date()
-        guard let weekStart = calendar.date(from: calendar.dateComponents([.yearForWeekOfYear, .weekOfYear], from: now)) else {
-            return []
-        }
-        
-        let weekEvents = activityManager.events.filter { $0.timestamp >= weekStart }
-        var appCounts: [String: Int] = [:]
-        for event in weekEvents {
-            appCounts[event.source, default: 0] += 1
-        }
-        
-        return appCounts.sorted { $0.value > $1.value }.prefix(5).map { (name: $0.key, count: $0.value) }
     }
 }
 

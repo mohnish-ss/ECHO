@@ -10,7 +10,7 @@ import SwiftData
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
-    @State private var activityManager = ActivityManager()
+    let activityManager: ActivityManager
     @State private var selection: NavigationItem? = .dashboard
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
@@ -31,7 +31,7 @@ struct ContentView: View {
                 case .ask:
                     AskView(activityManager: activityManager)
                 case .projects:
-                    ProjectsView()
+                    ProjectsView(activityManager: activityManager)
                 case .settings:
                     SettingsView(activityManager: activityManager)
                 case .profile:
@@ -41,6 +41,8 @@ struct ContentView: View {
                 }
             }
         }
+        // The custom palette is designed for dark mode only
+        .preferredColorScheme(.dark)
         .onAppear {
             activityManager.configure(with: modelContext)
         }
@@ -48,5 +50,6 @@ struct ContentView: View {
 }
 
 #Preview {
-    ContentView()
+    ContentView(activityManager: ActivityManager())
+        .modelContainer(for: [Event.self, Project.self], inMemory: true)
 }

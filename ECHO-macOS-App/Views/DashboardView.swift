@@ -2,7 +2,6 @@ import SwiftUI
 
 struct DashboardView: View {
     @Bindable var activityManager: ActivityManager
-    @State private var selectedDate = Date()
     
     var body: some View {
         ScrollView {
@@ -14,8 +13,8 @@ struct DashboardView: View {
                         .foregroundStyle(.white)
                     
                     Group {
-                        if activityManager.stats.hours > 0 {
-                            Text("You spent **\(String(format: "%.1f", activityManager.stats.hours)) hours** working across \(activityManager.stats.projects) projects, tracking \(activityManager.events.count) events.")
+                        if activityManager.stats.events > 0 {
+                            Text("You've been active for **\(String(format: "%.1f", activityManager.stats.hours)) hours** across \(activityManager.stats.apps) apps and \(activityManager.stats.projects) projects, with \(activityManager.stats.events) events recorded.")
                         } else {
                             Text("No activity recorded yet for today.")
                         }
@@ -29,7 +28,7 @@ struct DashboardView: View {
                 HStack(spacing: 16) {
                     StatCard(value: "\(String(format: "%.1f", activityManager.stats.hours)) Hours", label: "Active")
                     StatCard(value: "\(activityManager.stats.projects) Projects", label: "Worked on")
-                    StatCard(value: "\(activityManager.stats.files) Files", label: "Edited")
+                    StatCard(value: "\(activityManager.stats.apps) Apps", label: "Used")
                 }
                 
                 // Activity Timeline
@@ -49,7 +48,7 @@ struct DashboardView: View {
                                 .font(.title3)
                                 .fontWeight(.medium)
                                 .foregroundStyle(.white)
-                            Text("Events will appear here once your backend starts tracking activity")
+                            Text("Turn on tracking from the sidebar or Settings. Events appear here a couple of minutes after ECHO starts capturing.")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .multilineTextAlignment(.center)

@@ -2,8 +2,10 @@ import SwiftUI
 import SwiftData
 
 struct ProjectsView: View {
-    @Query private var projects: [Project]
-    @Query private var events: [Event]
+    var activityManager: ActivityManager
+    @Query(sort: \Project.createdAt) private var projects: [Project]
+    /// Only events assigned to a project, and only the fields the stats need (no OCR text)
+    @Query(ProjectsView.projectEventsDescriptor) private var events: [Event]
     @Environment(\.modelContext) private var modelContext
     
     @State private var showingAddProject = false
@@ -11,19 +13,31 @@ struct ProjectsView: View {
     @State private var newProjectName = ""
     @State private var newProjectDescription = ""
     @State private var newProjectColor: Color = .blue
-    
-    // Calculate statistics from real data
-    var totalHours: Int {
-        var total = 0.0
-        for project in projects {
-            total += calculateHours(for: project)
-        }
-        return Int(total)
+
+    static var projectEventsDescriptor: FetchDescriptor<Event> {
+        var descriptor = FetchDescriptor<Event>(
+            predicate: #Predicate { $0.projectName != nil },
+            sortBy: [SortDescriptor(\.timestamp)]
+        )
+        descriptor.propertiesToFetch = [\.timestamp, \.projectName, \.text]
+        return descriptor
     }
-    
-    var totalCommits: Int {
-        // Placeholder - would need git integration
-        return 0
+
+    struct ProjectStats {
+        var hours: Double = 0
+        var files: Int = 0
+        var eventCount: Int = 0
+    }
+
+    /// Stats for every project, computed in one pass over the events
+    private var statsByProject: [String: ProjectStats] {
+        Dictionary(grouping: events) { $0.projectName ?? "" }.mapValues { projectEvents in
+            ProjectStats(
+                hours: ActivityStats.activeHours(projectEvents.map(\.timestamp)),
+                files: Set(projectEvents.map(\.text)).count,
+                eventCount: projectEvents.count
+            )
+        }
     }
     
     var body: some View {
@@ -54,7 +68,9 @@ struct ProjectsView: View {
     }
     
     private var projectsListContent: some View {
-        VStack(alignment: .leading, spacing: 30) {
+        let stats = statsByProject
+        let totalHours = stats.values.reduce(0) { $0 + $1.hours }
+        return VStack(alignment: .leading, spacing: 30) {
             // Header
             HStack {
                 VStack(alignment: .leading, spacing: 8) {
@@ -82,9 +98,9 @@ struct ProjectsView: View {
             
             // Stats Grid
             HStack(spacing: 20) {
-                ProjectStatCard(value: "\(totalHours)h", label: "Total Hours")
+                ProjectStatCard(value: ActivityStats.formatHours(totalHours), label: "Total Hours")
                 ProjectStatCard(value: "\(projects.count)", label: "Active Projects")
-                ProjectStatCard(value: "\(totalCommits)", label: "Total Commits")
+                ProjectStatCard(value: "\(events.count)", label: "Tracked Events")
             }
             
             // Projects List
@@ -112,11 +128,12 @@ struct ProjectsView: View {
                             Button {
                                 selectedProject = project
                             } label: {
+                                let projectStats = stats[project.name] ?? ProjectStats()
                                 ProjectRowItem(
                                     project: project,
-                                    hours: calculateHours(for: project),
-                                    files: calculateFiles(for: project),
-                                    eventCount: eventsCount(for: project)
+                                    hours: projectStats.hours,
+                                    files: projectStats.files,
+                                    eventCount: projectStats.eventCount
                                 )
                             }
                             .buttonStyle(PlainButtonStyle())
@@ -128,14 +145,13 @@ struct ProjectsView: View {
     }
     
     private func addProject() {
-        let colorHex = newProjectColor.toHex() ?? "#3B82F6"
-        let newProject = Project(
+        // Goes through the manager so a duplicate or empty name isn't created
+        activityManager.createProject(
             name: newProjectName,
-            desc: newProjectDescription,
-            colorHex: colorHex,
+            description: newProjectDescription,
+            color: newProjectColor,
             isAutoCreated: false
         )
-        modelContext.insert(newProject)
         showingAddProject = false
         resetForm()
     }
@@ -144,30 +160,6 @@ struct ProjectsView: View {
         newProjectName = ""
         newProjectDescription = ""
         newProjectColor = .blue
-    }
-    
-    // Calculate hours for a project from its events
-    private func calculateHours(for project: Project) -> Double {
-        let projectEvents = events.filter { $0.projectName == project.name }
-        guard !projectEvents.isEmpty else { return 0 }
-        
-        let sorted = projectEvents.sorted { $0.timestamp < $1.timestamp }
-        if let first = sorted.first, let last = sorted.last {
-            return last.timestamp.timeIntervalSince(first.timestamp) / 3600.0
-        }
-        return 0
-    }
-    
-    // Calculate unique files for a project
-    private func calculateFiles(for project: Project) -> Int {
-        let projectEvents = events.filter { $0.projectName == project.name }
-        let uniqueFiles = Set(projectEvents.map { $0.text })
-        return uniqueFiles.count
-    }
-    
-    // Count events for a project
-    private func eventsCount(for project: Project) -> Int {
-        return events.filter { $0.projectName == project.name }.count
     }
 }
 

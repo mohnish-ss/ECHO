@@ -24,9 +24,9 @@ struct AskView: View {
     @State private var messages: [ChatMessage] = []
     @State private var isLoading = false
     @State private var llmAvailable = true
-    
-    // Persist messages
-    @AppStorage("askViewMessages") private var messagesData: Data = Data()
+    /// The in-flight question, kept so the stop button can cancel it
+    @State private var queryTask: Task<Void, Never>?
+    @Environment(\.modelContext) private var modelContext
     
     var body: some View {
         Group {
@@ -40,6 +40,7 @@ struct AskView: View {
         .task {
             llmAvailable = await llmService.checkConnection()
             loadMessages()
+            await llmService.preloadModel()
         }
     }
     
@@ -94,7 +95,7 @@ struct AskView: View {
                     iconColor: .blue
                 ) {
                     query = "How many hours did I work today?"
-                    Task { await sendMessage() }
+                    send()
                 }
                 
                 SuggestedQuestionCard(
@@ -103,7 +104,7 @@ struct AskView: View {
                     iconColor: .blue
                 ) {
                     query = "What projects did I work on today?"
-                    Task { await sendMessage() }
+                    send()
                 }
                 
                 SuggestedQuestionCard(
@@ -112,7 +113,7 @@ struct AskView: View {
                     iconColor: .blue
                 ) {
                     query = "Summarize my productivity today"
-                    Task { await sendMessage() }
+                    send()
                 }
             }
             .frame(maxWidth: 600)
@@ -137,8 +138,9 @@ struct AskView: View {
                 Button(action: {
                     withAnimation(.easeInOut(duration: 0.3)) {
                         // Clear messages to return to centered view
+                        queryTask?.cancel()
                         messages.removeAll()
-                        messagesData = Data() // Clear saved messages
+                        ChatHistoryStore.clear()
                     }
                 }) {
                     HStack(spacing: 8) {
@@ -279,85 +281,105 @@ struct AskView: View {
                 .cornerRadius(20)
                 .disabled(isLoading || !llmAvailable)
                 .onSubmit {
-                    Task { await sendMessage() }
+                    send()
                 }
             
             Button(action: {
-                Task { await sendMessage() }
+                if isLoading {
+                    queryTask?.cancel()
+                } else {
+                    send()
+                }
             }) {
                 Image(systemName: isLoading ? "stop.circle.fill" : "arrow.up.circle.fill")
                     .font(.title2)
-                    .foregroundStyle(llmAvailable && !query.isEmpty ? Color.blue : Color.gray)
+                    .foregroundStyle(isLoading || (llmAvailable && !query.isEmpty) ? Color.blue : Color.gray)
             }
             .buttonStyle(.plain)
-            .disabled(query.isEmpty || !llmAvailable || isLoading)
+            .help(isLoading ? "Stop" : "Send")
+            .disabled(!isLoading && (query.isEmpty || !llmAvailable))
         }
     }
     
     // MARK: - Functions
     
+    private func send() {
+        guard queryTask == nil else { return }
+        queryTask = Task {
+            await sendMessage()
+            queryTask = nil
+        }
+    }
+    
     private func sendMessage() async {
-        guard !query.isEmpty, !isLoading else { return }
+        let currentQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !currentQuery.isEmpty, !isLoading else { return }
         
-        let userMessage = ChatMessage(content: query, isUser: true)
-        messages.append(userMessage)
+        // Earlier exchanges (before this question) so follow-ups have context
+        let history = recentTurns(limit: 2)
+        
+        messages.append(ChatMessage(content: currentQuery, isUser: true))
         saveMessages()
         
-        let currentQuery = query
         query = ""
         isLoading = true
+        defer { isLoading = false }
         
         do {
             await activityManager.prepareActivityContextForQuery()
+            try Task.checkCancellation()
 
-            // Fetch last 7 days of context for the LLM
             let contextEvents = fetchContextEvents()
-            let response = try await llmService.queryEvents(currentQuery, events: contextEvents)
-            // Strip leading/trailing quotation marks if present
+            let response = try await llmService.queryEvents(currentQuery, events: contextEvents, history: history)
+            try Task.checkCancellation()
+
             let cleanedResponse = response.trimmingCharacters(in: .whitespacesAndNewlines)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-            let assistantMessage = ChatMessage(content: cleanedResponse, isUser: false)
-            messages.append(assistantMessage)
-            saveMessages()
+            messages.append(ChatMessage(content: cleanedResponse, isUser: false))
+        } catch is CancellationError {
+            messages.append(ChatMessage(content: "Stopped.", isUser: false))
         } catch {
-            let errorMessage = ChatMessage(
+            messages.append(ChatMessage(
                 content: "Sorry, I encountered an error: \(error.localizedDescription)",
                 isUser: false
-            )
-            messages.append(errorMessage)
-            saveMessages()
+            ))
         }
-        
-        isLoading = false
+        saveMessages()
     }
     
-    @Environment(\.modelContext) private var modelContext
+    /// The last `limit` question/answer pairs, oldest first
+    private func recentTurns(limit: Int) -> [NativeLLMService.ChatTurn] {
+        var turns: [NativeLLMService.ChatTurn] = []
+        var index = messages.count - 1
+        while index > 0 && turns.count < limit {
+            let answer = messages[index]
+            let question = messages[index - 1]
+            if !answer.isUser && question.isUser && answer.content != "Stopped." {
+                turns.insert(.init(question: question.content, answer: answer.content), at: 0)
+                index -= 2
+            } else {
+                index -= 1
+            }
+        }
+        return turns
+    }
     
+    /// Up to 150 of the most recent events from the last 7 days
     private func fetchContextEvents() -> [Event] {
         let calendar = Calendar.current
-        let endDate = Date()
-        // Provide 7 days of history for context
-        let startDate = calendar.date(byAdding: .day, value: -7, to: endDate)!
+        let startDate = calendar.date(byAdding: .day, value: -7, to: calendar.startOfDay(for: Date())) ?? Date.distantPast
         
-        let predicate = #Predicate<Event> { event in
-            event.timestamp >= startDate
-        }
-        let descriptor = FetchDescriptor<Event>(predicate: predicate, sortBy: [SortDescriptor(\.timestamp, order: .reverse)]) // Newest first
+        var descriptor = FetchDescriptor<Event>(
+            predicate: #Predicate { $0.timestamp >= startDate },
+            sortBy: [SortDescriptor(\.timestamp, order: .reverse)]
+        )
+        descriptor.fetchLimit = 150
         
         do {
-            // Limit to reasonable number to prevent token overflow (e.g., 500 recent events)
-            // But for now, let's fetch more and let LLMService summarize/truncate if needed
-            // LLMService groups by day, so fetching a good chunk is fine.
-            var events = try modelContext.fetch(descriptor)
-            
-            // If we have too many, filter or take the most recent 1000
-            if events.count > 1000 {
-                events = Array(events.prefix(1000))
-            }
-            return events
+            return try modelContext.fetch(descriptor)
         } catch {
             print("Failed to fetch context events: \(error)")
-            return activityManager.events // Fallback to today's events from memory
+            return activityManager.events
         }
     }
     
@@ -398,15 +420,11 @@ struct AskView: View {
     }
     
     private func saveMessages() {
-        if let encoded = try? JSONEncoder().encode(messages) {
-            messagesData = encoded
-        }
+        ChatHistoryStore.save(messages)
     }
     
     private func loadMessages() {
-        if let decoded = try? JSONDecoder().decode([ChatMessage].self, from: messagesData) {
-            messages = decoded
-        }
+        messages = ChatHistoryStore.load()
     }
 }
 

@@ -4,6 +4,10 @@ struct SettingsView: View {
     @Bindable var activityManager: ActivityManager
     
     @State private var showDeleteConfirmation = false
+    /// Slider position while dragging; the capture loop only restarts when the drag ends
+    @State private var sliderInterval: TimeInterval = 5
+    @State private var excludedAppsText = PrivacySettings.excludedAppsText
+    @State private var retentionDays = PrivacySettings.retentionDays
     
     var body: some View {
         ScrollView {
@@ -65,25 +69,17 @@ struct SettingsView: View {
                             
                             Spacer()
                             
-                            Text(formatInterval(activityManager.captureInterval))
+                            Text(formatInterval(sliderInterval))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                                 .monospacedDigit()
                         }
                         
-                        Slider(
-                            value: Binding(
-                                get: { activityManager.captureInterval },
-                                set: { newValue in
-                                    Task { @MainActor in
-                                        activityManager.updateCaptureInterval(newValue)
-                                    }
-                                }
-                            ),
-                            in: 5...60,
-                            step: 5
-                        )
-                        .disabled(!activityManager.isAutoCapturing)
+                        Slider(value: $sliderInterval, in: 5...60, step: 5, onEditingChanged: { editing in
+                            if !editing {
+                                activityManager.updateCaptureInterval(sliderInterval)
+                            }
+                        })
                     }
                     .padding(.vertical, 8)
                     
@@ -100,6 +96,74 @@ struct SettingsView: View {
                     )
                 }
                 
+                SettingSection(title: "Privacy", description: "Control what ECHO captures and how long it keeps it") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 16) {
+                            Image(systemName: "eye.slash")
+                                .font(.title3)
+                                .frame(width: 32, height: 32)
+                                .background(Color.gray.opacity(0.2))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .foregroundStyle(.secondary)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Excluded Apps").fontWeight(.medium)
+                                Text("One app name or bundle ID per line. These apps are hidden from every screenshot.").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+
+                        TextEditor(text: $excludedAppsText)
+                            .font(.system(.body, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .frame(minHeight: 110)
+                            .padding(8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(Color.contentBackground)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8)
+                                            .stroke(Color.subtleBorder, lineWidth: 1)
+                                    )
+                            )
+                            .onChange(of: excludedAppsText) { _, newValue in
+                                PrivacySettings.excludedAppsText = newValue
+                            }
+                    }
+                    .padding(.vertical, 8)
+
+                    Divider().opacity(0.5)
+
+                    HStack(spacing: 16) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .font(.title3)
+                            .frame(width: 32, height: 32)
+                            .background(Color.gray.opacity(0.2))
+                            .clipShape(RoundedRectangle(cornerRadius: 8))
+                            .foregroundStyle(.secondary)
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Keep Activity For").fontWeight(.medium)
+                            Text("Older events, including their screen text, are deleted automatically").font(.caption).foregroundStyle(.secondary)
+                        }
+
+                        Spacer()
+
+                        Picker("", selection: $retentionDays) {
+                            ForEach(PrivacySettings.retentionOptions, id: \.self) { days in
+                                Text(retentionLabel(days)).tag(days)
+                            }
+                        }
+                        .labelsHidden()
+                        .frame(width: 130)
+                        .onChange(of: retentionDays) { _, newValue in
+                            PrivacySettings.retentionDays = newValue
+                            activityManager.applyRetentionPolicy()
+                            activityManager.fetchTodayEvents()
+                        }
+                    }
+                    .padding(.vertical, 8)
+                }
+
                 SettingSection(title: "Data Management", description: "Manage your tracked activity data") {
                     HStack(spacing: 16) {
                         Image(systemName: "trash")
@@ -111,7 +175,7 @@ struct SettingsView: View {
                         
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Delete All Data").fontWeight(.medium)
-                            Text("Permanently remove all tracked events and projects").font(.caption).foregroundStyle(.secondary)
+                            Text("Permanently remove all tracked events, projects and Ask ECHO chat history").font(.caption).foregroundStyle(.secondary)
                         }
                         
                         Spacer()
@@ -132,12 +196,12 @@ struct SettingsView: View {
                         )
                         .buttonStyle(.plain)
                         .confirmationDialog("Delete All Data?", isPresented: $showDeleteConfirmation) {
-                            Button("Delete All Events", role: .destructive) {
+                            Button("Delete All Data", role: .destructive) {
                                 activityManager.clearAllEvents()
                             }
                             Button("Cancel", role: .cancel) {}
                         } message: {
-                            Text("This will permanently delete all tracked events. This action cannot be undone.")
+                            Text("This permanently deletes all tracked events, projects, pending captures and chat history. This can't be undone.")
                         }
                     }
                     .padding(.vertical, 8)
@@ -145,6 +209,17 @@ struct SettingsView: View {
                 
             }
             .padding(30)
+        }
+        .onAppear {
+            sliderInterval = activityManager.captureInterval
+        }
+    }
+
+    private func retentionLabel(_ days: Int) -> String {
+        switch days {
+        case 0: return "Forever"
+        case 365: return "1 year"
+        default: return "\(days) days"
         }
     }
     

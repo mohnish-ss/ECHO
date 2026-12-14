@@ -1,5 +1,4 @@
 import SwiftUI
-import Combine
 
 // MARK: - Color Theme
 extension Color {
@@ -37,9 +36,6 @@ enum NavigationItem: String, CaseIterable, Identifiable {
 struct SidebarView: View {
     @Bindable var activityManager: ActivityManager
     @Binding var selection: NavigationItem?
-    
-    @State private var now = Date()
-    let timer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
     
     var body: some View {
         VStack(spacing: 0) {
@@ -136,9 +132,7 @@ struct SidebarView: View {
                     
                     // Compile Button (accent)
                     Button {
-                        Task { @MainActor in
-                            activityManager.compilePendingScreenshots()
-                        }
+                        activityManager.compilePendingCaptures()
                     } label: {
                         Text("Compile")
                             .font(.system(size: 11, weight: .semibold))
@@ -153,7 +147,7 @@ struct SidebarView: View {
                             }
                     }
                     .buttonStyle(.plain)
-                    .disabled(activityManager.pendingCount == 0)
+                    .disabled(activityManager.pendingCount == 0 || activityManager.isCompiling)
                 }
             }
             .padding(18)
@@ -169,9 +163,6 @@ struct SidebarView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.sidebarBackground.ignoresSafeArea())
-        .onReceive(timer) { input in
-            now = input
-        }
     }
 }
 

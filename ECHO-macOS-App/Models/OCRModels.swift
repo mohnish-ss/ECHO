@@ -2,7 +2,7 @@ import Foundation
 import CoreGraphics
 
 /// Represents a simple bounding box for recognized text or window frames.
-struct AppRect: Equatable {
+nonisolated struct AppRect: Equatable, Sendable {
     let x: CGFloat
     let y: CGFloat
     let width: CGFloat
@@ -14,7 +14,7 @@ struct AppRect: Equatable {
 }
 
 /// Information about a single OCR detection.
-struct OCRResult: Identifiable {
+nonisolated struct OCRResult: Identifiable, Sendable {
     let id = UUID()
     let text: String
     let bounds: AppRect // In screen-coordinate style (top-left origin)

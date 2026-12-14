@@ -18,13 +18,9 @@ struct ProjectDetailView: View {
     }
     
     // Stats calculation
+    /// Active (gap-based) hours, not first-to-last span
     var totalHours: Double {
-        guard !events.isEmpty else { return 0 }
-        let sorted = events.sorted { $0.timestamp < $1.timestamp }
-        if let first = sorted.first, let last = sorted.last {
-            return last.timestamp.timeIntervalSince(first.timestamp) / 3600.0
-        }
-        return 0
+        ActivityStats.activeHours(events.map(\.timestamp))
     }
     
     var uniqueFiles: Int {
